@@ -1,0 +1,6 @@
+{
+  "name": "CarVibe",
+  "description": "Transform browser audio into a realistic in-car listening experience with real-time Web Audio cabin acoustics, simulated impulse responses, and a ready-to-install Chrome Manifest V3 extension.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

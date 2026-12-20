@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>CarVibe</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <main class="shell">
+      <header class="top">
+        <span class="brand">CarVibe</span>
+        <button
+          id="powerToggle"
+          class="toggle"
+          type="button"
+          role="switch"
+          aria-checked="false"
+          aria-label="Enable CarVibe"
+        >
+          <span class="toggle-track">
+            <span class="toggle-thumb"></span>
+          </span>
+          <span id="powerLabel" class="toggle-label">Off</span>
+        </button>
+      </header>
+
+      <p id="errorBanner" class="error-banner" hidden></p>
+
+      <section class="group">
+        <label class="label" for="carSelect">Car</label>
+        <div class="select-wrap">
+          <select id="carSelect" class="select"></select>
+        </div>
+        <p id="carMeta" class="hint"></p>
+      </section>
+
+      <section class="group">
+        <span class="label">Atmosphere</span>
+        <div id="atmosphereGrid" class="grid" role="radiogroup" aria-label="Atmosphere"></div>
+      </section>
+
+      <section class="group">
+        <span class="label">Vibe</span>
+        <div id="vibeRow" class="segmented" role="radiogroup" aria-label="Vibe"></div>
+      </section>
+
+      <section class="sliders">
+        <div class="slider-row">
+          <div class="slider-head">
+            <label class="label" for="intensitySlider">Cabin intensity</label>
+            <span id="intensityValue" class="value">78%</span>
+          </div>
+          <input
+            id="intensitySlider"
+            class="slider"
+            type="range"
+            min="0"
+            max="100"
+            step="1"
+            value="78"
+          />
+        </div>
+
+        <div class="slider-row">
+          <div class="slider-head">
+            <label class="label" for="ambienceSlider">Ambience volume</label>
+            <span id="ambienceValue" class="value">42%</span>
+          </div>
+          <input
+            id="ambienceSlider"
+            class="slider"
+            type="range"
+            min="0"
+            max="100"
+            step="1"
+            value="42"
+          />
+        </div>
+      </section>
+    </main>
+
+    <script type="module" src="popup.js"></script>
+  </body>
+</html>
