@@ -43,6 +43,11 @@ export default function App() {
   const fileSourceRef = useRef<MediaElementAudioSourceNode | null>(null);
   const fileUrlRef = useRef<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const sourceModeRef = useRef<'synth' | 'file'>('synth');
+
+  useEffect(() => {
+    sourceModeRef.current = sourceMode;
+  }, [sourceMode]);
 
   // Persist user preferences locally
   useEffect(() => {
@@ -55,6 +60,13 @@ export default function App() {
       engineRef.current.applySettings(settings).catch(() => {});
     }
   }, [settings]);
+
+  // Keep cabin tuning & ambience strictly synced to active audio playback
+  useEffect(() => {
+    if (engineRef.current) {
+      engineRef.current.setPlaybackActive(isPlaying);
+    }
+  }, [isPlaying]);
 
   // Clean up Web Audio resources on unmount
   useEffect(() => {
@@ -72,8 +84,9 @@ export default function App() {
     if (!audioCtxRef.current) {
       const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       const ctx = new AudioCtx({ latencyHint: 'interactive' });
-      const engine = new CarVibeEngine(ctx, { assetBaseUrl: '/audio/' });
+      const engine = new CarVibeEngine(ctx, { assetBaseUrl: '/audio/', autoGate: true });
       engine.connectDestination(ctx.destination);
+      engine.setPlaybackActive(false);
       const synth = new DemoSynthLoop(ctx, engine.input as GainNode);
 
       audioCtxRef.current = ctx;
@@ -106,6 +119,7 @@ export default function App() {
         } else {
           fileElRef.current?.pause();
         }
+        engineRef.current?.setPlaybackActive(false);
         setIsPlaying(false);
         return;
       }
@@ -118,6 +132,7 @@ export default function App() {
         synth.stop();
         await fileElRef.current.play();
       }
+      engineRef.current?.setPlaybackActive(true);
       setIsPlaying(true);
     } catch (err) {
       setAudioError(err instanceof Error ? err.message : 'Unable to start browser audio playback.');
@@ -126,6 +141,8 @@ export default function App() {
   };
 
   const handleSelectTrack = async (nextTrack: DemoTrack['id']) => {
+    const wasFile = sourceModeRef.current === 'file';
+    sourceModeRef.current = 'synth';
     setTrackId(nextTrack);
     setSourceMode('synth');
     setAudioError(null);
@@ -134,6 +151,10 @@ export default function App() {
     if (isPlaying) {
       const { synth } = await ensureAudioGraph();
       synth.setTrack(nextTrack);
+      if (wasFile) {
+        synth.start();
+      }
+      engineRef.current?.setPlaybackActive(true);
     } else if (synthRef.current) {
       synthRef.current.setTrack(nextTrack);
     }
@@ -157,6 +178,18 @@ export default function App() {
         el = new Audio();
         el.loop = true;
         el.crossOrigin = 'anonymous';
+        el.addEventListener('pause', () => {
+          if (sourceModeRef.current === 'file') {
+            engineRef.current?.setPlaybackActive(false);
+            setIsPlaying(false);
+          }
+        });
+        el.addEventListener('ended', () => {
+          if (sourceModeRef.current === 'file') {
+            engineRef.current?.setPlaybackActive(false);
+            setIsPlaying(false);
+          }
+        });
         fileElRef.current = el;
       }
       el.src = nextUrl;
@@ -167,9 +200,11 @@ export default function App() {
         fileSourceRef.current = node;
       }
 
+      sourceModeRef.current = 'file';
       setUploadedName(file.name);
       setSourceMode('file');
       await el.play();
+      engine.setPlaybackActive(true);
       setIsPlaying(true);
     } catch (err) {
       setAudioError(err instanceof Error ? err.message : 'Could not decode the selected audio file.');

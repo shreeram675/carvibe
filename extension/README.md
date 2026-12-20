@@ -57,8 +57,9 @@ Instead of a simple EQ preset or heavy hall reverb, CarVibe models the acoustic 
 3. **Micro Amplifier Coloration** — subtle oversampled soft-knee waveshaping tuned per profile for natural warmth without distortion.
 4. **Early-Reflection Convolution** — short stereo impulse response WAVs (`ir_*.wav`, 48 kHz 16-bit PCM) modeling windshield, side glass, roof headliner, and rear shelf reflections.
 5. **Tunnel Acoustic Send** — subtle secondary bandpass-filtered delay network engaged only for the Tunnel atmosphere.
-6. **Seamless Ambience Layer** — circular-crossfaded 24 kHz stereo WAV loops filtered to sit naturally behind the music.
-7. **Equal-Power Intensity & Safety Limiter** — smooth wet/dry blending with a transparent limiter to protect hot tracks from clipping.
+6. **Seamless Ambience Layer** — circular-crossfaded 24 kHz stereo WAV loops filtered to sit naturally behind the music, automatically fading out and idling whenever playback is paused or silent.
+7. **Signal-Activity Gate** — monitors incoming tab audio RMS (with a 650 ms hold) so cabin tuning and ambience only engage while audio is actually playing.
+8. **Equal-Power Intensity & Safety Limiter** — smooth wet/dry blending with a transparent limiter to protect hot tracks from clipping.
 
 ## Chrome Manifest V3 Audio Capture Notes
 

@@ -39,7 +39,7 @@ function createWarmSaturationCurve(drive = 0.06, samples = 1024) {
 export class CarVibeEngine {
   /**
    * @param {AudioContext} ctx
-   * @param {{ assetBaseUrl?: string }} options
+   * @param {{ assetBaseUrl?: string, autoGate?: boolean }} options
    */
   constructor(ctx, options = {}) {
     this.ctx = ctx;
@@ -55,7 +55,19 @@ export class CarVibeEngine {
     this.connected = false;
     this.disposed = false;
 
+    // Signal-activity gate: only engage cabin tuning & ambience while audio is playing
+    this.autoGate = options.autoGate !== false;
+    this._signalActive = false;
+    this._externalPlaybackActive = null; // null = auto-detect via RMS
+    this._lastSignalTime = 0;
+    this._rmsSamples = new Float32Array(512);
+    this._activityTimer = null;
+    this._ambStopTimer = null;
+
     this._buildGraph();
+    if (this.autoGate) {
+      this._startActivityMonitor();
+    }
   }
 
   _buildGraph() {
@@ -64,6 +76,11 @@ export class CarVibeEngine {
     // Input & master output
     this.input = ctx.createGain();
     this.input.gain.value = 1.0;
+
+    // Zero-latency passive tap for detecting whether tab audio is actively playing
+    this.inputAnalyser = ctx.createAnalyser();
+    this.inputAnalyser.fftSize = 512;
+    this.input.connect(this.inputAnalyser);
 
     this.output = ctx.createGain();
     this.output.gain.value = 1.0;
@@ -284,10 +301,16 @@ export class CarVibeEngine {
       param.setTargetAtTime(target, now, tc);
     };
 
+    // Signal-gated activation: only engage tuning & ambience when enabled AND audio is playing
+    const audioPlaying = this._isAudioPlaying();
+    const active = enabled && audioPlaying;
+
     // Equal-power dry/wet blend for smooth Master Intensity control
-    const effIntensity = enabled ? Math.max(0, Math.min(1, intensity)) : 0;
-    const dryTarget = enabled ? Math.cos(effIntensity * Math.PI * 0.5) : 1.0;
-    const wetTarget = enabled ? Math.sin(effIntensity * Math.PI * 0.5) * car.wetMix + (1 - car.wetMix) * effIntensity : 0.0;
+    const effIntensity = active ? Math.max(0, Math.min(1, intensity)) : 0;
+    const dryTarget = active ? Math.cos(effIntensity * Math.PI * 0.5) : 1.0;
+    const wetTarget = active
+      ? Math.sin(effIntensity * Math.PI * 0.5) * car.wetMix + (1 - car.wetMix) * effIntensity
+      : 0.0;
 
     ramp(this.dryGain.gain, dryTarget);
     ramp(this.wetGain.gain, wetTarget);
@@ -350,20 +373,83 @@ export class CarVibeEngine {
     ramp(this.directBus.gain, 1.0 - targetIrWet * 0.34);
 
     // Tunnel echo send
-    ramp(this.tunnelGain.gain, enabled ? atmo.tunnelEcho * effIntensity : 0.0);
+    ramp(this.tunnelGain.gain, active ? atmo.tunnelEcho * effIntensity : 0.0);
 
-    // Ambience volume & glass filtering
-    const ambTarget = enabled && atmo.file
+    // Ambience volume & glass filtering (fades cleanly to zero when paused/silent)
+    const ambTarget = active && atmo.file
       ? Math.max(0, Math.min(1, ambienceVolume)) * atmo.baseGain * 1.65
       : 0.0;
-    ramp(this.ambGain.gain, ambTarget);
+    this.ambGain.gain.setTargetAtTime(ambTarget, now, active ? (opts.immediate ? 0.01 : 0.11) : (opts.immediate ? 0.01 : 0.14));
     ramp(this.ambFilter.frequency, atmo.filterHz);
 
     // Load IR & Ambience WAV buffers asynchronously without interrupting audio
     await Promise.all([
       this._ensureCarIR(car),
-      this._ensureAtmosphere(atmo, enabled),
+      this._ensureAtmosphere(atmo, active),
     ]);
+  }
+
+  _isAudioPlaying() {
+    if (this._externalPlaybackActive !== null) {
+      return this._externalPlaybackActive;
+    }
+    return this.autoGate ? this._signalActive : true;
+  }
+
+  /**
+   * Explicitly notifies the engine whether source playback is active (e.g. from
+   * a known Play/Pause transport). Pass null to return to automatic RMS detection.
+   * @param {boolean | null} playing
+   */
+  setPlaybackActive(playing) {
+    if (this.disposed) return;
+    const nextVal = playing === null ? null : Boolean(playing);
+    if (this._externalPlaybackActive === nextVal) return;
+    this._externalPlaybackActive = nextVal;
+    this._signalActive = Boolean(nextVal);
+    if (nextVal) {
+      this._lastSignalTime = performance.now();
+    }
+    this.applySettings(this.settings).catch(() => {});
+  }
+
+  _startActivityMonitor() {
+    if (this._activityTimer !== null) return;
+    const THRESHOLD = 0.0012; // ~ -58 dBFS
+    const HOLD_MS = 650;
+
+    this._activityTimer = setInterval(() => {
+      if (this.disposed || this._externalPlaybackActive !== null || !this.settings.enabled) {
+        return;
+      }
+      if (this.ctx.state !== 'running') {
+        if (this._signalActive) {
+          this._signalActive = false;
+          this.applySettings(this.settings).catch(() => {});
+        }
+        return;
+      }
+
+      this.inputAnalyser.getFloatTimeDomainData(this._rmsSamples);
+      let sumSq = 0;
+      for (let i = 0; i < this._rmsSamples.length; i++) {
+        const s = this._rmsSamples[i];
+        sumSq += s * s;
+      }
+      const rms = Math.sqrt(sumSq / this._rmsSamples.length);
+      const nowMs = performance.now();
+
+      if (rms > THRESHOLD) {
+        this._lastSignalTime = nowMs;
+        if (!this._signalActive) {
+          this._signalActive = true;
+          this.applySettings(this.settings).catch(() => {});
+        }
+      } else if (this._signalActive && nowMs - this._lastSignalTime > HOLD_MS) {
+        this._signalActive = false;
+        this.applySettings(this.settings).catch(() => {});
+      }
+    }, 120);
   }
 
   async _fetchAudioBuffer(filename, cache) {
@@ -399,11 +485,26 @@ export class CarVibeEngine {
     }
   }
 
-  async _ensureAtmosphere(atmo, enabled) {
+  async _ensureAtmosphere(atmo, active) {
     const token = ++this.ambLoadToken;
-    if (!enabled || !atmo.file) {
-      this._stopAmbienceSource();
-      this.currentAmbId = atmo.id;
+    if (this._ambStopTimer !== null) {
+      clearTimeout(this._ambStopTimer);
+      this._ambStopTimer = null;
+    }
+
+    if (!active || !atmo.file) {
+      // Allow smooth fade-out before halting the buffer source to prevent clicks
+      if (this.currentAmbSource) {
+        this._ambStopTimer = setTimeout(() => {
+          this._ambStopTimer = null;
+          if (!this._isAudioPlaying() || !this.settings.enabled || !getAtmosphereProfile(this.settings.atmosphereId).file) {
+            this._stopAmbienceSource();
+          }
+        }, 720);
+      }
+      if (!atmo.file) {
+        this.currentAmbId = atmo.id;
+      }
       return;
     }
     if (this.currentAmbId === atmo.id && this.currentAmbSource) return;
@@ -411,6 +512,7 @@ export class CarVibeEngine {
     try {
       const buffer = await this._fetchAudioBuffer(atmo.file, this.ambCache);
       if (this.disposed || token !== this.ambLoadToken || !buffer) return;
+      if (!this.settings.enabled || !this._isAudioPlaying()) return;
 
       this._stopAmbienceSource();
       const src = this.ctx.createBufferSource();
@@ -453,6 +555,14 @@ export class CarVibeEngine {
 
   dispose() {
     this.disposed = true;
+    if (this._activityTimer !== null) {
+      clearInterval(this._activityTimer);
+      this._activityTimer = null;
+    }
+    if (this._ambStopTimer !== null) {
+      clearTimeout(this._ambStopTimer);
+      this._ambStopTimer = null;
+    }
     this._stopAmbienceSource();
     try {
       this.input.disconnect();

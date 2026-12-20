@@ -106,9 +106,10 @@ declare module '../../extension/dsp/carvibe-engine.js' {
     input: GainNode;
     output: GainNode;
     settings: CarVibeSettings;
-    constructor(ctx: AudioContext, options?: { assetBaseUrl?: string });
+    constructor(ctx: AudioContext, options?: { assetBaseUrl?: string; autoGate?: boolean });
     connectSource(node: AudioNode): void;
     connectDestination(node: AudioNode): void;
+    setPlaybackActive(playing: boolean | null): void;
     applySettings(next: Partial<CarVibeSettings>, opts?: { immediate?: boolean }): Promise<void>;
     dispose(): void;
   }
