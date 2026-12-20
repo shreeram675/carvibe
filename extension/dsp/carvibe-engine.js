@@ -63,6 +63,7 @@ export class CarVibeEngine {
     this._rmsSamples = new Float32Array(512);
     this._activityTimer = null;
     this._ambStopTimer = null;
+    this._lastDrive = -1;
 
     this._buildGraph();
     if (this.autoGate) {
@@ -363,9 +364,12 @@ export class CarVibeEngine {
     const lpHz = Math.max(8500, Math.min(20000, car.eq.airLowpassHz + vibe.lowpassOffset));
     ramp(this.airLowpass.frequency, lpHz);
 
-    // Gentle amplifier micro-saturation
+    // Gentle amplifier micro-saturation (skip regenerating identical curves)
     const drive = Math.max(0.01, Math.min(0.22, car.saturationDrive + vibe.driveDelta));
-    this.saturator.curve = createWarmSaturationCurve(drive);
+    if (Math.abs(drive - this._lastDrive) > 0.002) {
+      this.saturator.curve = createWarmSaturationCurve(drive);
+      this._lastDrive = drive;
+    }
 
     // Cabin reflection wet send
     const targetIrWet = Math.max(0.08, Math.min(0.55, (car.irWet + atmo.cabinIrDelta) * vibe.irScale));
@@ -375,11 +379,15 @@ export class CarVibeEngine {
     // Tunnel echo send
     ramp(this.tunnelGain.gain, active ? atmo.tunnelEcho * effIntensity : 0.0);
 
-    // Ambience volume & glass filtering (fades cleanly to zero when paused/silent)
+    // Ambience volume & glass filtering (fades cleanly to zero when paused/disabled/silent)
     const ambTarget = active && atmo.file
       ? Math.max(0, Math.min(1, ambienceVolume)) * atmo.baseGain * 1.65
       : 0.0;
-    this.ambGain.gain.setTargetAtTime(ambTarget, now, active ? (opts.immediate ? 0.01 : 0.11) : (opts.immediate ? 0.01 : 0.14));
+    const ambTc = active
+      ? (opts.immediate ? 0.01 : 0.11)
+      : (!enabled || opts.immediate ? 0.02 : 0.12);
+    this.ambGain.gain.cancelScheduledValues(now);
+    this.ambGain.gain.setTargetAtTime(ambTarget, now, ambTc);
     ramp(this.ambFilter.frequency, atmo.filterHz);
 
     // Load IR & Ambience WAV buffers asynchronously without interrupting audio
@@ -493,14 +501,15 @@ export class CarVibeEngine {
     }
 
     if (!active || !atmo.file) {
-      // Allow smooth fade-out before halting the buffer source to prevent clicks
+      // Allow brief fade-out before halting the buffer source to prevent clicks
+      const stopDelayMs = !this.settings.enabled ? 140 : 620;
       if (this.currentAmbSource) {
         this._ambStopTimer = setTimeout(() => {
           this._ambStopTimer = null;
           if (!this._isAudioPlaying() || !this.settings.enabled || !getAtmosphereProfile(this.settings.atmosphereId).file) {
             this._stopAmbienceSource();
           }
-        }, 720);
+        }, stopDelayMs);
       }
       if (!atmo.file) {
         this.currentAmbId = atmo.id;
@@ -562,6 +571,17 @@ export class CarVibeEngine {
     if (this._ambStopTimer !== null) {
       clearTimeout(this._ambStopTimer);
       this._ambStopTimer = null;
+    }
+    try {
+      const now = this.ctx.currentTime;
+      this.ambGain.gain.cancelScheduledValues(now);
+      this.ambGain.gain.setValueAtTime(0, now);
+      this.wetGain.gain.cancelScheduledValues(now);
+      this.wetGain.gain.setValueAtTime(0, now);
+      this.tunnelGain.gain.cancelScheduledValues(now);
+      this.tunnelGain.gain.setValueAtTime(0, now);
+    } catch {
+      // Safe cleanup if context already closed
     }
     this._stopAmbienceSource();
     try {
